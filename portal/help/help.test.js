@@ -23,6 +23,7 @@ import { auditSourceFile, containerCheckDigitOk } from '../../source-audit/core.
 import { readSource, validateOptions, buildArmFiles } from '../../arm-upload/core.js';
 import { compareVersions } from '../../version-compare/core.js';
 import { correctPol } from '../../pol-correct/core.js';
+import { convertForKaliningrad } from '../../kgd-convert/core.js';
 
 const HELP_DIR = join(REPO_ROOT, 'portal', 'help');
 const SAMPLES_DIR = join(HELP_DIR, 'samples');
@@ -275,6 +276,17 @@ test('корректировка POL: пять POL заменены по ном�
   assert.deepEqual(result.summary.unused, []);
   assert.deepEqual(result.changes.map((change) => change.after), ['CNNSA', 'CNNSA', 'CNTAG', 'TRIST', 'TRIST']);
   assert.equal(result.changes[2].before, 'NANSHA');
+});
+
+test('манифест для Калининграда: пример манифеста импорта переходит в .xls целиком', async () => {
+  const result = convertForKaliningrad(await fresh('manifest-import.xlsx'), { date: '2026-11-02' });
+  assert.equal(result.ok, true, result.error);
+  assert.equal(result.vessel, 'AURORA BAY');
+  assert.equal(result.voyage, '2604W');
+  const rows = countDataRows(await sample('manifest-import.xlsx'));
+  assert.equal(result.summary.rows, rows);
+  assert.equal(result.summary.containers, result.summary.bySize[20] + result.summary.bySize[40] + result.summary.bySize[45]);
+  assert.deepEqual([...result.bytes.subarray(0, 4)], [0xd0, 0xcf, 0x11, 0xe0]);
 });
 
 /* ——— Маршруты ——— */

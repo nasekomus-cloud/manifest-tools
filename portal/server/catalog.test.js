@@ -9,13 +9,13 @@ const catalog = loadCatalog(repoRoot);
 
 const ALL_KEYS = [
   'arm-upload', 'bl-registry', 'bl-split', 'dashboard', 'dashboard-departure',
-  'dg-check', 'grand-total', 'grand-total-import', 'merge', 'order-check',
+  'dg-check', 'grand-total', 'grand-total-import', 'kgd-convert', 'merge', 'order-check',
   'pol-correct', 'source-audit', 'source-check', 'template-check', 'version-compare',
 ];
 
-test('loadCatalog: 16 записей, 15 уникальных ключей', () => {
-  assert.equal(catalog.tools.length, 16);
-  assert.equal(catalog.keys.length, 15);
+test('loadCatalog: 17 записей, 16 уникальных ключей', () => {
+  assert.equal(catalog.tools.length, 17);
+  assert.equal(catalog.keys.length, 16);
   assert.deepEqual([...catalog.keys].sort(), ALL_KEYS);
 });
 
@@ -58,7 +58,7 @@ test('allowedKeys: администратору все ключи каталог
   const admin = { isAdmin: true };
   const allowed = allowedKeys(admin, [], catalog);
   assert.ok(allowed instanceof Set);
-  assert.equal(allowed.size, 15);
+  assert.equal(allowed.size, 16);
   assert.deepEqual([...allowed].sort(), ALL_KEYS);
 });
 
