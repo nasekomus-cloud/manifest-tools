@@ -23,7 +23,7 @@ import { auditSourceFile, containerCheckDigitOk } from '../../source-audit/core.
 import { readSource, validateOptions, buildArmFiles } from '../../arm-upload/core.js';
 import { compareVersions } from '../../version-compare/core.js';
 import { correctPol } from '../../pol-correct/core.js';
-import { convertForKaliningrad } from '../../kgd-convert/core.js';
+import { convertForKaliningrad, readManifest } from '../../kgd-convert/core.js';
 
 const HELP_DIR = join(REPO_ROOT, 'portal', 'help');
 const SAMPLES_DIR = join(HELP_DIR, 'samples');
@@ -279,7 +279,11 @@ test('корректировка POL: пять POL заменены по ном�
 });
 
 test('манифест для Калининграда: пример манифеста импорта переходит в .xls целиком', async () => {
-  const result = convertForKaliningrad(await fresh('manifest-import.xlsx'), { date: '2026-11-02' });
+  const workbook = await fresh('manifest-import.xlsx');
+  const ports = readManifest(workbook).ports;
+  assert.equal(ports.length, 2); // два порта отправления — две даты коносамента
+  const billDates = Object.fromEntries(ports.map(({ port }) => [port, '2026-10-25']));
+  const result = convertForKaliningrad(workbook, { date: '2026-11-02', billDates });
   assert.equal(result.ok, true, result.error);
   assert.equal(result.vessel, 'AURORA BAY');
   assert.equal(result.voyage, '2604W');

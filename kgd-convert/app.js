@@ -4,9 +4,13 @@
 // плитки и зона — по образцу merge/app.js.
 //
 // Шаг 1 — нет файла, 2 — файл есть, результата нет, 3 — результат показан.
-// Смена файла или даты прячет готовый результат: дата входит в сам файл.
+// Смена файла или любой даты прячет готовый результат: даты входят в сам файл.
+//
+// Дата судозахода — одна (шапка), даты коносаментов — по порту отправления
+// (колонка V). Даты коносаментов запоминаются по паре «судно|рейс», как в
+// «Файлах для АРМ»: в другой рейс чужие даты не подставляются.
 
-import { convertForKaliningrad, outputFileName } from './core.js?v=202612091200';
+import { convertForKaliningrad, outputFileName, readManifest, portLabel } from './core.js?v=202612101200';
 import { countDataRows, readVoyageHeader } from '../lib/manifest-format.js?v=202609121930';
 
 const Shell = window.Shell;
@@ -23,11 +27,44 @@ const summaryBox = document.getElementById('summary-box');
 const resultStats = document.getElementById('result-stats');
 const resultLine = document.getElementById('result-line');
 const warningsBox = document.getElementById('warnings-box');
+const billDatesSection = document.getElementById('bill-dates-section');
+const billDatesGrid = document.getElementById('bill-dates-grid');
+
+const BILL_MEMORY_KEY = 'manifest-tools:kgd-convert:bill-dates';
+const BILL_MEMORY_LIMIT = 30; // рейсов
+
+function voyageKey(entry) {
+  return `${entry.vessel || ''}|${entry.voyage || ''}`;
+}
+
+function loadBillMemory() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(BILL_MEMORY_KEY) || '[]');
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function rememberedBillDates(entry) {
+  const found = loadBillMemory().find((item) => item && item.voyage === voyageKey(entry));
+  return (found && found.dates) || {};
+}
+
+function saveBillDates(entry, dates) {
+  try {
+    const key = voyageKey(entry);
+    const rest = loadBillMemory().filter((item) => item && item.voyage !== key);
+    localStorage.setItem(BILL_MEMORY_KEY, JSON.stringify([{ voyage: key, dates }, ...rest].slice(0, BILL_MEMORY_LIMIT)));
+  } catch {
+    // без хранилища всё работает, просто без памяти
+  }
+}
 
 // Последняя введённая дата подставляется при открытии страницы.
 Shell.remember('kgd-convert', [dateInput]);
 
-/** entry: {file, status: 'probing'|'ready'|'error', rows, vessel, voyage, error} */
+/** entry: {file, status: 'probing'|'ready'|'error', rows, vessel, voyage, ports, error} */
 const state = { entry: null, result: null };
 let busy = false;
 let setVersion = 0; // растёт при каждом изменении — результат старого набора не показываем
@@ -53,12 +90,58 @@ function hintText() {
   if (entry.status === 'probing') return 'Читаю файл…';
   if (entry.status === 'error') return 'Файл не читается — замените его';
   if (!dateInput.value) return 'Укажите дату судозахода';
+  if (!allBillDatesFilled()) return 'Укажите даты коносаментов';
   return null;
+}
+
+function billInputs() {
+  return [...billDatesGrid.querySelectorAll('input[type="date"]')];
+}
+
+function allBillDatesFilled() {
+  return billInputs().every((input) => input.value);
+}
+
+function currentBillDates() {
+  return Object.fromEntries(billInputs().map((input) => [input.dataset.port, input.value]));
+}
+
+// Поля дат коносаментов строятся заново только при смене файла — не при каждой
+// правке, иначе поле теряло бы фокус посреди ввода.
+function renderBillDates() {
+  billDatesGrid.innerHTML = '';
+  const { entry } = state;
+  if (!entry || entry.status !== 'ready' || !entry.ports.length) {
+    billDatesSection.hidden = true;
+    return;
+  }
+  const remembered = rememberedBillDates(entry);
+  entry.ports.forEach(({ port, rows }, i) => {
+    const label = document.createElement('label');
+    label.className = 'field';
+    const caption = document.createElement('span');
+    caption.textContent = `${portLabel(port)} · ${rowsLabel(rows)}`;
+    const input = document.createElement('input');
+    input.type = 'date';
+    input.required = true;
+    input.id = `bill-date-${i}`;
+    input.dataset.port = port;
+    input.value = remembered[port] || '';
+    const onEdit = () => {
+      saveBillDates(entry, currentBillDates());
+      setChanged();
+    };
+    input.addEventListener('input', onEdit);
+    input.addEventListener('change', onEdit);
+    label.append(caption, input);
+    billDatesGrid.appendChild(label);
+  });
+  billDatesSection.hidden = false;
 }
 
 function updateUi() {
   const { entry } = state;
-  const ready = Boolean(entry && entry.status === 'ready' && dateInput.value);
+  const ready = Boolean(entry && entry.status === 'ready' && dateInput.value && allBillDatesFilled());
   convertBtn.disabled = !ready || busy;
   let info = 'Файл не выбран';
   if (entry) {
@@ -145,15 +228,20 @@ async function probe(entry) {
     const workbook = await loadWorkbook(entry.file);
     if (state.entry !== entry) return; // файл уже убрали или заменили
     const rows = countDataRows(workbook);
+    const manifest = readManifest(workbook);
     if (rows === null) {
       entry.status = 'error';
       entry.error = 'нет листа «Manifest» — это не манифест из системы';
+    } else if (!manifest.ok) {
+      entry.status = 'error';
+      entry.error = manifest.error;
     } else {
       const header = readVoyageHeader(workbook);
       entry.status = 'ready';
       entry.rows = rows;
       entry.vessel = header.vessel;
       entry.voyage = header.voyage;
+      entry.ports = manifest.ports;
     }
   } catch (err) {
     if (state.entry !== entry) return;
@@ -161,12 +249,14 @@ async function probe(entry) {
     entry.error = err.message;
   }
   renderFileList();
+  renderBillDates();
   updateUi();
 }
 
 function setFile(file) {
   state.entry = file ? { file, status: 'probing' } : null;
   setChanged();
+  renderBillDates();
   if (state.entry) probe(state.entry);
 }
 
@@ -234,12 +324,13 @@ function renderSummary(result, date) {
 
 convertBtn.addEventListener('click', async () => {
   const { entry } = state;
-  if (!entry || entry.status !== 'ready' || !dateInput.value || busy) return;
+  if (!entry || entry.status !== 'ready' || !dateInput.value || !allBillDatesFilled() || busy) return;
   clearError();
   hideSummary();
 
   const version = setVersion;
   const date = dateInput.value;
+  const billDates = currentBillDates();
   const label = convertBtn.textContent;
   busy = true;
   convertBtn.textContent = 'Конвертирую…';
@@ -248,7 +339,7 @@ convertBtn.addEventListener('click', async () => {
     const workbook = await loadWorkbook(entry.file);
     if (version !== setVersion) return; // пока читали, файл или дату поменяли
 
-    const result = convertForKaliningrad(workbook, { date });
+    const result = convertForKaliningrad(workbook, { date, billDates });
     if (!result.ok) {
       showError(result.error);
       return;

@@ -20,7 +20,7 @@
 
     <ol class="steps" id="steps">
       <li>Манифест</li>
-      <li>Дата судозахода</li>
+      <li>Даты</li>
       <li>Результат</li>
     </ol>
 
@@ -42,10 +42,18 @@
         </label>
       </div>
       <p class="hint">
-        Дата ставится в шапку (строка «Рейс судна, дата судозахода») и в «Дату
-        коносамента» каждой строки — в манифесте её нет. Судно и рейс берутся из
-        шапки манифеста.
+        Дата ставится в шапку (строка «Рейс судна, дата судозахода») — в манифесте
+        её нет. Судно и рейс берутся из шапки манифеста.
       </p>
+    </section>
+
+    <section class="options" id="bill-dates-section" aria-labelledby="bill-dates-title" hidden>
+      <h2 id="bill-dates-title">Даты коносаментов</h2>
+      <p class="hint">
+        Своя дата для каждого порта отправления — она идёт в колонку «Дата
+        коносамента» строк этого порта. Введённые даты запоминаются для этого рейса.
+      </p>
+      <div class="field-grid" id="bill-dates-grid"></div>
     </section>
 
     <div class="action-bar" id="action-bar">
@@ -71,6 +79,6 @@
   <script src="../tools.js?v=202612091200"></script>
   <script src="../assets/shell.js?v=202610181200"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
-  <script type="module" src="app.js?v=202612091200"></script>
+  <script type="module" src="app.js?v=202612101200"></script>
 </body>
 </html>

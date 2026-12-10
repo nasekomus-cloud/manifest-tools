@@ -150,7 +150,33 @@ export function readManifest(workbook) {
   if (!rows.length) return { ok: false, error: 'В манифесте не найдено ни одной строки с номером контейнера.' };
 
   const header = readVoyageHeader(workbook);
-  return { ok: true, rows, vessel: header.vessel || '', voyage: header.voyage || '' };
+  return { ok: true, rows, ports: departurePorts(rows), vessel: header.vessel || '', voyage: header.voyage || '' };
+}
+
+/** Ключ порта отправления: текст ячейки без пробелов по краям и без двойных пробелов. */
+export function portKey(value) {
+  return text(value).trim().replace(/\s+/g, ' ');
+}
+
+/**
+ * Порты отправления манифеста в порядке первого появления, с числом строк:
+ * для каждого на странице спрашивается своя дата коносамента.
+ *
+ * @param {Array<{pol: any}>} rows строки readManifest
+ * @returns {Array<{port: string, rows: number}>} port '' — порт в строке не указан
+ */
+export function departurePorts(rows) {
+  const counts = new Map();
+  for (const row of rows) {
+    const key = portKey(row.pol);
+    counts.set(key, (counts.get(key) || 0) + 1);
+  }
+  return [...counts].map(([port, count]) => ({ port, rows: count }));
+}
+
+/** Подпись порта для сообщений и страницы. */
+export function portLabel(port) {
+  return port || '(порт не указан)';
 }
 
 /* ——— правила колонок ——— */
@@ -268,7 +294,7 @@ function parseIsoDate(value) {
   return { year, month, day };
 }
 
-function outputRow(entry, index, dateSerial) {
+function outputRow(entry, index, billDateSerial) {
   const type = splitContainerType(entry.type);
   const dangerous = parseDangerousGoods(entry.dangerous);
   return {
@@ -298,7 +324,7 @@ function outputRow(entry, index, dateSerial) {
       dangerous.un,
       null, // Mother vessel — в образце пусто
       hsCode(entry.cargoRu, entry.cargoEn),
-      dateSerial,
+      billDateSerial,
     ],
   };
 }
@@ -446,20 +472,36 @@ export function outputFileName(fileName) {
  * Манифест системы → файл .xls для Калининграда.
  *
  * @param {import('exceljs').Workbook} workbook
- * @param {{date: string}} options date — дата судозахода «ГГГГ-ММ-ДД»: в шапке
- *   (E10) и в «Дате коносамента» каждой строки, в манифесте её нет
+ * @param {{date: string, billDates: Object<string, string>}} options date — дата
+ *   судозахода «ГГГГ-ММ-ДД» (шапка, E10); billDates — дата коносамента по порту
+ *   отправления (ключ — portKey, как в departurePorts), идёт в колонку V строк
+ *   этого порта. Ни той, ни другой в манифесте нет — их вводят на странице.
  * @returns {{ok: true, bytes: Uint8Array, vessel: string, voyage: string, summary: object, warnings: string[]}
  *   | {ok: false, error: string}}
  */
-export function convertForKaliningrad(workbook, { date } = {}) {
+export function convertForKaliningrad(workbook, { date, billDates = {} } = {}) {
   const parsedDate = parseIsoDate(date);
   if (!parsedDate) return { ok: false, error: 'Укажите дату судозахода.' };
 
   const manifest = readManifest(workbook);
   if (!manifest.ok) return manifest;
 
+  const billSerials = new Map();
+  const missing = [];
+  for (const { port } of manifest.ports) {
+    const parsed = parseIsoDate(billDates[port]);
+    if (parsed) billSerials.set(port, excelDate(parsed.year, parsed.month, parsed.day));
+    else missing.push(portLabel(port));
+  }
+  if (missing.length) {
+    return {
+      ok: false,
+      error: `Укажите дату коносамента для ${missing.length > 1 ? 'портов' : 'порта'} отправления: ${missing.join('; ')}.`,
+    };
+  }
+
   const dateSerial = excelDate(parsedDate.year, parsedDate.month, parsedDate.day);
-  const rows = manifest.rows.map((entry, i) => outputRow(entry, i, dateSerial));
+  const rows = manifest.rows.map((entry, i) => outputRow(entry, i, billSerials.get(portKey(entry.pol))));
   const summary = summarize(rows);
 
   const warnings = [];

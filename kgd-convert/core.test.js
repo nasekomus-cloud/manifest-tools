@@ -10,6 +10,8 @@ import {
   hsCode,
   totalsLine,
   outputFileName,
+  departurePorts,
+  portKey,
   OUTPUT_HEADERS,
 } from './core.js';
 import { readXls } from '../lib/xls-read.test.js';
@@ -68,8 +70,13 @@ const ROWS = [
   row({ num: 4, container: 'TGHU1234567', type: '20GP', cargo: 18000, tare: 2200, temperature: -18 }),
 ];
 
-function convert(rows = ROWS, options = {}) {
-  const result = convertForKaliningrad(manifest(rows, options), { date: '2026-12-12' });
+// Даты коносаментов: всем портам манифеста — 12.12.2026, если не задано иначе.
+function billDatesFor(rows, overrides = {}) {
+  return Object.fromEntries(departurePorts(rows.map((r) => ({ pol: r.pol }))).map(({ port }) => [port, overrides[port] || '2026-12-12']));
+}
+
+function convert(rows = ROWS, options = {}, billOverrides = {}) {
+  const result = convertForKaliningrad(manifest(rows, options), { date: '2026-12-12', billDates: billDatesFor(rows, billOverrides) });
   assert.equal(result.ok, true, result.error);
   return { result, sheet: readXls(result.bytes).sheets[0] };
 }
@@ -117,6 +124,43 @@ test('totalsLine и outputFileName — как в образце', () => {
   );
   assert.equal(outputFileName('man_ FULLONG CY003W_PORT_KLANG_RUKGD_.xlsx'), 'man_ FULLONG CY003W_PORT_KLANG_RUKGD_.xls');
   assert.equal(outputFileName('a.XLSX'), 'a.xls');
+});
+
+test('departurePorts: порты в порядке появления, пробелы не плодят дублей', () => {
+  const ports = departurePorts([
+    { pol: 'NANSHA,CHINA (CNNSA)' }, { pol: ' Port Klang  (MYPKG)' }, { pol: 'NANSHA,CHINA (CNNSA) ' }, { pol: null },
+  ]);
+  assert.deepEqual(ports, [
+    { port: 'NANSHA,CHINA (CNNSA)', rows: 2 }, { port: 'Port Klang (MYPKG)', rows: 1 }, { port: '', rows: 1 },
+  ]);
+  assert.equal(portKey('  a   b '), 'a b');
+});
+
+test('readManifest отдаёт порты отправления', () => {
+  const read = readManifest(manifest([row({}), row({ num: 2, container: 'BMOU4247032', pol: 'Port Klang (MYPKG)' })]));
+  assert.deepEqual(read.ports, [{ port: 'NANSHA,CHINA (CNNSA)', rows: 1 }, { port: 'Port Klang (MYPKG)', rows: 1 }]);
+});
+
+test('дата коносамента — своя у каждого порта отправления, дата судозахода — в шапке', () => {
+  const rows = [
+    row({}),
+    row({ num: 2, container: 'BMOU4247032', pol: 'Port Klang (MYPKG)' }),
+    row({ num: 3, container: 'CCLU6937567' }),
+  ];
+  const { sheet } = convert(rows, {}, { 'NANSHA,CHINA (CNNSA)': '2026-11-20', 'Port Klang (MYPKG)': '2026-11-27' });
+  assert.equal(value(sheet, 'E10'), 46368); // 12.12.2026 — дата судозахода
+  assert.equal(value(sheet, 'V15'), 46346); // 20.11.2026
+  assert.equal(value(sheet, 'V16'), 46353); // 27.11.2026
+  assert.equal(value(sheet, 'V17'), 46346);
+});
+
+test('порт без даты коносамента — ошибка с названием порта', () => {
+  const rows = [row({}), row({ num: 2, container: 'BMOU4247032', pol: 'Port Klang (MYPKG)' })];
+  const result = convertForKaliningrad(manifest(rows), {
+    date: '2026-12-12', billDates: { 'NANSHA,CHINA (CNNSA)': '2026-11-20', 'Port Klang (MYPKG)': '' },
+  });
+  assert.equal(result.ok, false);
+  assert.match(result.error, /дату коносамента для порта отправления: Port Klang \(MYPKG\)/);
 });
 
 /* ——— файл целиком ——— */
@@ -249,7 +293,7 @@ test('ошибки: нет даты, неверная дата, не тот фа
 
   const other = new ExcelJS.Workbook();
   other.addWorksheet('Лист1');
-  assert.match(convertForKaliningrad(other, { date: '2026-12-12' }).error, /нет листа "Manifest"/);
+  assert.match(convertForKaliningrad(other, { date: '2026-12-12', billDates: {} }).error, /нет листа "Manifest"/);
 
   const noColumns = manifest(ROWS);
   noColumns.getWorksheet('Manifest').getCell('P5').value = 'Что-то';
