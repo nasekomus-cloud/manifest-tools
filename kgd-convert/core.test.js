@@ -8,6 +8,8 @@ import {
   countryOfPort,
   parseDangerousGoods,
   hsCode,
+  departurePort,
+  portLabel,
   totalsLine,
   outputFileName,
   departurePorts,
@@ -125,11 +127,44 @@ test('parseDangerousGoods: класс и UN числами, несколько �
   assert.deepEqual(parseDangerousGoods(null), { imoClass: null, un: null });
 });
 
-test('hsCode: из русского наименования, иначе из английского; ведущий ноль — текстом', () => {
-  assert.equal(hsCode('комплектующие код ТН ВЭД 8708999709', 'BODY HS CODE: 8707109000'), 8708999709);
-  assert.equal(hsCode('МЕБЕЛЬ', 'FURNITURE HS CODE: 9401610000'), 9401610000);
-  assert.equal(hsCode('чай код ТН ВЭД 0902300000', ''), '0902300000');
-  assert.equal(hsCode('МЕБЕЛЬ', 'FURNITURE'), null);
+test('hsCode: только из русского наименования; ведущий ноль — текстом', () => {
+  assert.equal(hsCode('комплектующие код ТН ВЭД 8708999709'), 8708999709);
+  assert.equal(hsCode('чай код ТН ВЭД 0902300000'), '0902300000');
+  assert.equal(hsCode('мебель 9401610000'), 9401610000);
+  assert.equal(hsCode('МЕБЕЛЬ'), null);
+  // английский код не берётся, даже если русского нет
+  assert.equal(hsCode('МЕБЕЛЬ', 'FURNITURE HS CODE: 9401610000'), null);
+});
+
+test('departurePort: сокращение из таблицы портов → порт и страна; неизвестный код — как есть, без страны', () => {
+  assert.deepEqual(departurePort('CNNSA'), { port: 'NANSHA', country: 'CHINA', unknownCode: false });
+  assert.deepEqual(departurePort(' egedk '), { port: 'EL DEKHEILA (Alexandria Old Port)', country: 'EGYPT', unknownCode: false });
+  assert.deepEqual(departurePort('TRIST'), { port: 'ISTANBUL', country: 'TURKEY', unknownCode: false });
+  assert.deepEqual(departurePort('CNXMN'), { port: 'CNXMN', country: '', unknownCode: true });
+  assert.deepEqual(departurePort('NANSHA,CHINA (CNNSA)'), { port: 'NANSHA,CHINA (CNNSA)', country: 'CHINA', unknownCode: false });
+  assert.deepEqual(departurePort('Port Klang'), { port: 'Port Klang', country: '', unknownCode: false });
+  assert.equal(portLabel('CNSHA'), 'CNSHA — SHANGHAI');
+  assert.equal(portLabel('Port Klang'), 'Port Klang');
+});
+
+test('порт кодом: в O и P — название и страна по таблице; пустые страна и HS code — жёлтым', () => {
+  const rows = [
+    row({ pol: 'CNQIN' }),
+    row({ num: 2, container: 'BMOU4247032', pol: 'CNXMN', cargoRu: 'мебель', cargoEn: 'FURNITURE HS CODE: 9401610000' }),
+  ];
+  const { result, sheet } = convert(rows);
+  assert.equal(value(sheet, 'O15'), 'QINGDAO');
+  assert.equal(value(sheet, 'P15'), 'CHINA');
+  assert.equal(value(sheet, 'U15'), 8708999709);
+  assert.equal(sheet.cells.get('P15').style.fill, null);
+  assert.equal(sheet.cells.get('U15').style.fill, null);
+  assert.equal(value(sheet, 'O16'), 'CNXMN');
+  assert.equal(value(sheet, 'P16'), null);
+  assert.equal(value(sheet, 'U16'), null);
+  assert.equal(sheet.cells.get('P16').style.fill, 'FFFF00');
+  assert.equal(sheet.cells.get('U16').style.fill, 'FFFF00');
+  assert.ok(result.warnings.some((w) => w.includes('нет кода ТН ВЭД')));
+  assert.ok(result.warnings.some((w) => w.includes('CNXMN')));
 });
 
 test('totalsLine и outputFileName — как в образце', () => {
@@ -278,6 +313,24 @@ test('контейнер под двумя коносаментами счита
   assert.equal(result.summary.bySize[40], 1);
   assert.equal(result.summary.cargoBySize[40], 3620);
   assert.equal(value(sheet, 'A19'), 'Всего: 1; 20-ти футовых - 0; 40-ка футовых -1; 45-ти футовых - 0');
+});
+
+test('логотип ТрансЭксИм в углу и автофильтр в 14-й строке до последней строки данных', () => {
+  const { result } = convert();
+  const { raw } = readXls(result.bytes);
+  const group = raw.findIndex((r) => r.type === 0x00eb);
+  assert.ok(group > 0, 'есть MSODRAWINGGROUP');
+  // начало JPEG логотипа в общей части рисунков
+  const head = raw[group].data;
+  const jpegAt = head.findIndex((b, i) => b === 0xff && head[i + 1] === 0xd8 && head[i + 2] === 0xff);
+  assert.ok(jpegAt > 0);
+  const objs = raw.filter((r) => r.type === 0x005d).map((r) => r.data[4]);
+  assert.deepEqual(objs, [8, ...Array(22).fill(0x14)]); // картинка и 22 стрелки A:V
+  const name = raw.find((r) => r.type === 0x0018).data;
+  const area = new DataView(name.buffer, name.byteOffset + 16);
+  assert.equal(area.getUint16(3, true), 13); // 14-я строка
+  assert.equal(area.getUint16(5, true), 14 + ROWS.length - 1); // последняя строка данных (с нуля)
+  assert.equal(area.getUint16(9, true), 21); // колонка V
 });
 
 test('печать: A4 альбомная, в ширину одной страницы; ширины колонок как в образце', () => {

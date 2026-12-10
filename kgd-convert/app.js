@@ -10,7 +10,7 @@
 // (колонка V). Даты коносаментов запоминаются по паре «судно|рейс», как в
 // «Файлах для АРМ»: в другой рейс чужие даты не подставляются.
 
-import { convertForKaliningrad, outputFileName, readManifest, portLabel } from './core.js?v=202612101500';
+import { convertForKaliningrad, outputFileName, readManifest, portLabel } from './core.js?v=202612101900';
 import { countDataRows, readVoyageHeader } from '../lib/manifest-format.js?v=202609121930';
 
 const Shell = window.Shell;

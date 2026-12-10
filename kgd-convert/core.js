@@ -15,8 +15,10 @@ import {
   DATA_START_ROW,
   readVoyageHeader,
 } from '../lib/manifest-format.js?v=202609121930';
-import { writeXls, excelDate } from '../lib/xls-writer.js?v=202612091200';
+import { writeXls, excelDate } from '../lib/xls-writer.js?v=202612101800';
 import { COUNTRY_BY_CODE, COUNTRY_ALIASES } from './countries.js?v=202612101500';
+import { PORT_BY_CODE } from './ports.js?v=202612101900';
+import { LOGO_JPEG_BASE64 } from './logo.js?v=202612101800';
 
 export const OUTPUT_SHEET_NAME = 'TDSheet';
 
@@ -166,7 +168,9 @@ export function departurePorts(rows) {
 
 /** Подпись порта для сообщений и страницы. */
 export function portLabel(port) {
-  return port || '(порт не указан)';
+  if (!port) return '(порт не указан)';
+  const known = PORT_BY_CODE[port.toUpperCase()];
+  return known ? `${port} — ${known.port}` : port;
 }
 
 /* ——— правила колонок ——— */
@@ -228,20 +232,34 @@ export function parseDangerousGoods(value) {
   return { imoClass: asValue(classes), un: asValue(uns) };
 }
 
+// Порт отправления записан одним кодом («CNNSA»), а не названием.
+const PORT_CODE = /^[A-Z]{2}[A-Z0-9]{3}$/;
+
 /**
- * Код ТН ВЭД: из русского наименования («… код ТН ВЭД 8708999709»), а если там
- * нет — из английского («HS CODE: 8707109000»). В образце коды в двух графах
- * разные, и в выходном файле стоит русский. Числом, как в образце; код с
+ * Порт и страна отправления для колонок O и P. Сокращённое обозначение из
+ * таблицы пользователя (`PORT_BY_CODE`: «CNNSA» → NANSHA, CHINA) заменяется
+ * названием; код не из таблицы остаётся как есть, страна пустая (`unknownCode`).
+ * Иначе — название как в манифесте и страна по `countryOfPort`.
+ */
+export function departurePort(value) {
+  const raw = text(value).trim();
+  const known = PORT_BY_CODE[raw.toUpperCase()];
+  if (known) return { port: known.port, country: known.country, unknownCode: false };
+  if (PORT_CODE.test(raw)) return { port: raw, country: '', unknownCode: true };
+  return { port: raw, country: countryOfPort(raw), unknownCode: false };
+}
+
+/**
+ * Код ТН ВЭД — только из русского наименования («… код ТН ВЭД 8708999709», иначе
+ * любые 10 цифр подряд). Английское наименование не используется (решение
+ * пользователя 2026-12-10: коды в двух графах бывают разными); нет кода — null,
+ * ячейка остаётся пустой и заливается жёлтым. Числом, как в образце; код с
  * ведущим нулём — текстом, иначе ноль пропадёт.
  */
-export function hsCode(cargoRu, cargoEn) {
-  const patterns = [
-    [cargoRu, /ТН\s*ВЭД\D{0,10}(\d{6,10})/i],
-    [cargoRu, /(?<!\d)(\d{10})(?!\d)/],
-    [cargoEn, /HS\s*CODE\D{0,10}(\d{6,10})/i],
-  ];
-  for (const [source, pattern] of patterns) {
-    const match = text(source).match(pattern);
+export function hsCode(cargoRu) {
+  const patterns = [/ТН\s*ВЭД\D{0,10}(\d{6,10})/i, /(?<!\d)(\d{10})(?!\d)/];
+  for (const pattern of patterns) {
+    const match = text(cargoRu).match(pattern);
     if (match) return match[1].startsWith('0') ? match[1] : Number(match[1]);
   }
   return null;
@@ -301,10 +319,21 @@ function parseIsoDate(value) {
   return { year, month, day };
 }
 
+const COL_COUNTRY = 15; // P
+const COL_HS = 20; // U
+
 function outputRow(entry, index, billDateSerial) {
   const type = splitContainerType(entry.type);
   const dangerous = parseDangerousGoods(entry.dangerous);
+  const departure = departurePort(entry.pol);
+  const hs = hsCode(entry.cargoRu);
+  // Пустые страна и HS code — жёлтым: их надо вписать руками.
+  const highlight = new Set();
+  if (!departure.country) highlight.add(COL_COUNTRY);
+  if (hs === null) highlight.add(COL_HS);
   return {
+    highlight,
+    unknownCode: departure.unknownCode ? departure.port : null,
     size: type.size,
     container: entry.container,
     cargo: toNumber(entry.cargo) ?? 0,
@@ -324,13 +353,13 @@ function outputRow(entry, index, billDateSerial) {
       numberOrText(entry.cargoEn),
       numberOrText(entry.shipper),
       numberOrText(entry.consignee),
-      numberOrText(entry.pol),
-      countryOfPort(entry.pol) || null,
+      departure.port || null,
+      departure.country || null,
       numberOrText(entry.temperature),
       dangerous.imoClass,
       dangerous.un,
       null, // Mother vessel — в образце пусто
-      hsCode(entry.cargoRu, entry.cargoEn),
+      hs,
       billDateSerial,
     ],
   };
@@ -410,7 +439,10 @@ export function buildSheet({ vessel, voyage, rows, summary, dateSerial }) {
   rows.forEach((row, i) => {
     const rowNumber = FIRST_DATA_ROW + i;
     height(rowNumber, ROW_HEIGHT);
-    row.values.forEach((value, col) => put(rowNumber, col, value, dataStyle(col)));
+    row.values.forEach((value, col) => {
+      const style = dataStyle(col);
+      put(rowNumber, col, value, row.highlight.has(col) ? { ...style, fill: FILL_YELLOW } : style);
+    });
   });
 
   // Итоги — те же места относительно последней строки данных, что в образце.
@@ -461,12 +493,22 @@ export function buildSheet({ vessel, voyage, rows, summary, dateSerial }) {
       [footer(3) - 1, 0, footer(3) - 1, 8], // «Всего: …» — A:I
       [footer(9) - 1, 0, footer(9) - 1, 1], // общий вес груза — A:B
     ],
+    // Логотип — в тех же границах, что в образце: от A1 до B5 со сдвигами внутри ячеек.
+    images: [{ jpeg: logoBytes(), from: { r: 0, c: 0, dx: 267, dy: 85 }, to: { r: 4, c: 1, dx: 757, dy: 110 } }],
+    // Стрелки автофильтра — в пустой 14-й строке (как в образце), область — до последней строки данных.
+    autoFilter: { r: EMPTY_ROW - 1, c1: 0, c2: OUTPUT_HEADERS.length - 1, lastRow: last - 1 },
     landscape: true,
     paperSize: 9,
     fitToWidth: 1,
     fitToHeight: 0,
     margins: { left: 0.3937, right: 0.3937, top: 0.3937, bottom: 0.3937, header: 0, footer: 0 },
   };
+}
+
+let logo = null;
+function logoBytes() {
+  if (!logo) logo = Uint8Array.from(atob(LOGO_JPEG_BASE64), (ch) => ch.charCodeAt(0));
+  return logo;
 }
 
 /** Имя результата — как у входного файла, с расширением .xls. */
@@ -518,6 +560,19 @@ export function convertForKaliningrad(workbook, { date, billDates = {} } = {}) {
     warnings.push(
       `Не 20/40/45 футов (в итогах по размерам не учтены): ${summary.otherSizes.join(', ')}.`,
     );
+  }
+
+  const noHs = rows.filter((row) => row.highlight.has(COL_HS)).length;
+  if (noHs) {
+    warnings.push(`В ${noHs} ${noHs === 1 ? 'строке' : 'строках'} в русском наименовании груза нет кода ТН ВЭД — ячейки HS code пустые и залиты жёлтым.`);
+  }
+  const unknownCodes = [...new Set(rows.map((row) => row.unknownCode).filter(Boolean))];
+  if (unknownCodes.length) {
+    warnings.push(`Порт отправления указан кодом, которого нет в таблице портов: ${unknownCodes.join(', ')} — страна пустая и залита жёлтым.`);
+  }
+  const noCountry = rows.filter((row) => row.highlight.has(COL_COUNTRY) && !row.unknownCode).length;
+  if (noCountry) {
+    warnings.push(`В ${noCountry} ${noCountry === 1 ? 'строке' : 'строках'} не удалось определить страну отправления — ячейки пустые и залиты жёлтым.`);
   }
 
   const sheet = buildSheet({ vessel: manifest.vessel, voyage: manifest.voyage, rows, summary, dateSerial });
