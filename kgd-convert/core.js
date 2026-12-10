@@ -1,10 +1,17 @@
-// «Манифест для Калининграда»: манифест системы (.xlsx, формат lib/manifest-format.js)
+// «BSC выгрузка» (манифест для Калининграда): манифест системы (.xlsx, формат lib/manifest-format.js)
 // → манифест ТрансЭксИм в старом формате Excel (.xls, лист TDSheet).
 //
 // Раскладка выходного файла восстановлена по образцу пользователя (2026-12-09,
 // FULLONG CY003W, 171 контейнер: все колонки всех строк совпали с правилами ниже):
 // шапка ТрансЭксИм в строках 1–10, заголовки — 13-я строка, 14-я всегда пустая
 // (с рамкой), данные с 15-й, под ними итоги по 20/40/45 футам.
+//
+// Тот же код делает «BSC транзит» (bsc-transit/, профиль `transit`): манифест по
+// форме БСК на транзитный груз — образец пользователя 2026-12-10 (TENDA CY003W,
+// 5 контейнеров): реквизиты ООО «МЕТРОНОМ ШИППИНГ», линия OVP, без пустой
+// 14-й строки (данные с 14-й), без логотипа и автофильтра, порт отправления без
+// страны («QINGDAO, CHINA» → QINGDAO), HS code не заполняется вовсе. Отличия
+// профилей — только в PROFILES ниже.
 //
 // Чистый модуль: ExcelJS не импортирует (книгу даёт вызывающий), .xls пишет
 // lib/xls-writer.js.
@@ -26,6 +33,45 @@ export const OUTPUT_SHEET_NAME = 'TDSheet';
 export const COMPANY_LINES = ['ООО "ТрансЭксИм"', 'ОГРН 1023900771916', 'ИНН 3905031995, КПП 390601001'];
 export const LINE_NAME = 'ТрансЭксИм';
 export const CUSTOMER_NAME = 'ООО "ТрансЭксИм"';
+
+/**
+ * Чем отличаются выходные файлы двух инструментов.
+ * emptyRow — пустая строка с рамкой между заголовками и данными;
+ * logo/autoFilter — логотип ТрансЭксИм и автофильтр;
+ * hsCode — HS code из русского наименования (иначе колонка всегда пустая, без заливки);
+ * portWithoutCountry — «QINGDAO, CHINA» → QINGDAO (страна и так в соседней колонке);
+ * fileSuffix — дописывается к имени результата перед .xls.
+ */
+export const PROFILES = {
+  kaliningrad: {
+    companyLines: COMPANY_LINES,
+    lineName: LINE_NAME,
+    customerName: CUSTOMER_NAME,
+    emptyRow: true,
+    logo: true,
+    autoFilter: true,
+    hsCode: true,
+    portWithoutCountry: false,
+    fileSuffix: '',
+  },
+  transit: {
+    companyLines: ['ООО "МЕТРОНОМ ШИППИНГ"', 'ОГРН 1257800092494', 'ИНН 7838133940, КПП 783801001'],
+    lineName: 'OVP',
+    customerName: 'ООО "МЕТРОНОМ ШИППИНГ"',
+    emptyRow: false,
+    logo: false,
+    autoFilter: false,
+    hsCode: false,
+    portWithoutCountry: true,
+    fileSuffix: '_BSC_TRANSIT',
+  },
+};
+
+function profileOf(name) {
+  const profile = PROFILES[name || 'kaliningrad'];
+  if (!profile) throw new Error(`Неизвестный профиль выгрузки: ${name}`);
+  return profile;
+}
 
 export const OUTPUT_HEADERS = [
   '№\nп/п', 'Коносамент', 'Контейнер', 'Номер пломбы', 'Разм.', 'Тип', 'Вес\nгруза,\nкг.', 'Вес\nКНТР,\nкг.',
@@ -241,12 +287,29 @@ const PORT_CODE = /^[A-Z]{2}[A-Z0-9]{3}$/;
  * названием; код не из таблицы остаётся как есть, страна пустая (`unknownCode`).
  * Иначе — название как в манифесте и страна по `countryOfPort`.
  */
-export function departurePort(value) {
+export function departurePort(value, { withoutCountry = false } = {}) {
   const raw = text(value).trim();
   const known = PORT_BY_CODE[raw.toUpperCase()];
   if (known) return { port: known.port, country: known.country, unknownCode: false };
   if (PORT_CODE.test(raw)) return { port: raw, country: '', unknownCode: true };
-  return { port: raw, country: countryOfPort(raw), unknownCode: false };
+  const country = countryOfPort(raw);
+  return { port: withoutCountry ? portWithoutCountry(raw) : raw, country, unknownCode: false };
+}
+
+/**
+ * «QINGDAO, CHINA» → QINGDAO: страна после последней запятой отрезается, только
+ * если это действительно страна из справочника («QINGDAO,SHANDONG» — провинция,
+ * остаётся как есть). Код порта в скобках остаётся: «Port Klang (MYPKG)».
+ */
+export function portWithoutCountry(value) {
+  const raw = text(value).trim();
+  const codeMatch = raw.match(/\s*\([^)]*\)\s*$/);
+  const code = codeMatch ? codeMatch[0].trim() : '';
+  const name = codeMatch ? raw.slice(0, codeMatch.index).trim() : raw;
+  const comma = name.lastIndexOf(',');
+  if (comma < 0 || !COUNTRY_BY_NAME.has(compactName(name.slice(comma + 1)))) return raw;
+  const port = name.slice(0, comma).trim();
+  return code ? `${port} ${code}` : port;
 }
 
 /**
@@ -281,8 +344,7 @@ const BLACK = '000000';
 const ALL_BORDERS = { left: true, right: true, top: true, bottom: true };
 
 const HEADER_ROW = 13; // номера строк — как в Excel, с 1
-const EMPTY_ROW = 14;
-const FIRST_DATA_ROW = 15;
+const EMPTY_ROW = 14; // только в профиле с emptyRow, иначе данные начинаются с неё
 const COLUMN_WIDTHS = [
   3114, 5077, 4181, 4693, 3797, 2176, 3541, 3370, 2688, 3925, 9898, 15232, 13482, 13141, 4138, 3072, 2688, 2048,
   4352, 2474, 6784, 3840,
@@ -322,15 +384,15 @@ function parseIsoDate(value) {
 const COL_COUNTRY = 15; // P
 const COL_HS = 20; // U
 
-function outputRow(entry, index, billDateSerial) {
+function outputRow(entry, index, billDateSerial, profile) {
   const type = splitContainerType(entry.type);
   const dangerous = parseDangerousGoods(entry.dangerous);
-  const departure = departurePort(entry.pol);
-  const hs = hsCode(entry.cargoRu);
+  const departure = departurePort(entry.pol, { withoutCountry: profile.portWithoutCountry });
+  const hs = profile.hsCode ? hsCode(entry.cargoRu) : null;
   // Пустые страна и HS code — жёлтым: их надо вписать руками.
   const highlight = new Set();
   if (!departure.country) highlight.add(COL_COUNTRY);
-  if (hs === null) highlight.add(COL_HS);
+  if (profile.hsCode && hs === null) highlight.add(COL_HS);
   return {
     highlight,
     unknownCode: departure.unknownCode ? departure.port : null,
@@ -405,7 +467,9 @@ export function totalsLine(summary) {
  * Описание листа для lib/xls-writer.js: ячейки (строки и колонки с нуля),
  * высоты, ширины, объединения, печать.
  */
-export function buildSheet({ vessel, voyage, rows, summary, dateSerial }) {
+export function buildSheet({ vessel, voyage, rows, summary, dateSerial, profile: profileName }) {
+  const profile = profileOf(profileName);
+  const firstDataRow = profile.emptyRow ? EMPTY_ROW + 1 : EMPTY_ROW;
   const cells = [];
   const rowHeights = {};
   const put = (row, col, v, s) => cells.push({ r: row - 1, c: col, v, s });
@@ -414,14 +478,14 @@ export function buildSheet({ vessel, voyage, rows, summary, dateSerial }) {
   for (let row = 1; row <= 11; row++) height(row, ROW_HEIGHT);
   height(12, LOW_ROW_HEIGHT);
   height(HEADER_ROW, HEADER_ROW_HEIGHT);
-  height(EMPTY_ROW, LOW_ROW_HEIGHT);
+  if (profile.emptyRow) height(EMPTY_ROW, LOW_ROW_HEIGHT);
 
-  COMPANY_LINES.forEach((line, i) => put(1 + i, 2, line, { font: FONT_TITLE }));
+  profile.companyLines.forEach((line, i) => put(1 + i, 2, line, { font: FONT_TITLE }));
   put(5, 4, 'МАНИФЕСТ ', { font: FONT_TITLE });
   put(7, 0, 'Линия', { font: FONT_TITLE });
-  put(7, 3, LINE_NAME, { font: FONT_VALUE });
+  put(7, 3, profile.lineName, { font: FONT_VALUE });
   put(8, 0, 'Заказчик', { font: FONT_TITLE });
-  put(8, 3, CUSTOMER_NAME, { font: FONT_VALUE });
+  put(8, 3, profile.customerName, { font: FONT_VALUE });
   put(9, 0, 'Судно', { font: FONT_TITLE });
   put(9, 3, vessel || null, { font: FONT_VALUE });
   put(10, 0, 'Рейс судна, дата судозахода', { font: FONT_TITLE });
@@ -431,13 +495,13 @@ export function buildSheet({ vessel, voyage, rows, summary, dateSerial }) {
   OUTPUT_HEADERS.forEach((title, col) => {
     put(HEADER_ROW, col, title, headerStyle(col));
     // 14-я строка всегда пустая — только рамка
-    put(EMPTY_ROW, col, null, {
+    if (profile.emptyRow) put(EMPTY_ROW, col, null, {
       font: FONT_NARROW_BOLD, h: 'center', v: 'center', wrap: headerStyle(col).wrap, border: ALL_BORDERS,
     });
   });
 
   rows.forEach((row, i) => {
-    const rowNumber = FIRST_DATA_ROW + i;
+    const rowNumber = firstDataRow + i;
     height(rowNumber, ROW_HEIGHT);
     row.values.forEach((value, col) => {
       const style = dataStyle(col);
@@ -446,7 +510,7 @@ export function buildSheet({ vessel, voyage, rows, summary, dateSerial }) {
   });
 
   // Итоги — те же места относительно последней строки данных, что в образце.
-  const last = FIRST_DATA_ROW + rows.length - 1;
+  const last = firstDataRow + rows.length - 1;
   const footer = (offset) => last + offset;
   const narrow = { font: FONT_NARROW, h: 'left' };
   const black = (sides) => ({ ...sides, color: BLACK });
@@ -494,9 +558,13 @@ export function buildSheet({ vessel, voyage, rows, summary, dateSerial }) {
       [footer(9) - 1, 0, footer(9) - 1, 1], // общий вес груза — A:B
     ],
     // Логотип — в тех же границах, что в образце: от A1 до B5 со сдвигами внутри ячеек.
-    images: [{ jpeg: logoBytes(), from: { r: 0, c: 0, dx: 267, dy: 85 }, to: { r: 4, c: 1, dx: 757, dy: 110 } }],
+    ...(profile.logo
+      ? { images: [{ jpeg: logoBytes(), from: { r: 0, c: 0, dx: 267, dy: 85 }, to: { r: 4, c: 1, dx: 757, dy: 110 } }] }
+      : {}),
     // Стрелки автофильтра — в пустой 14-й строке (как в образце), область — до последней строки данных.
-    autoFilter: { r: EMPTY_ROW - 1, c1: 0, c2: OUTPUT_HEADERS.length - 1, lastRow: last - 1 },
+    ...(profile.autoFilter
+      ? { autoFilter: { r: EMPTY_ROW - 1, c1: 0, c2: OUTPUT_HEADERS.length - 1, lastRow: last - 1 } }
+      : {}),
     landscape: true,
     paperSize: 9,
     fitToWidth: 1,
@@ -511,14 +579,15 @@ function logoBytes() {
   return logo;
 }
 
-/** Имя результата — как у входного файла, с расширением .xls. */
-export function outputFileName(fileName) {
+/** Имя результата — как у входного файла (у транзита — с «_BSC_TRANSIT»), с расширением .xls. */
+export function outputFileName(fileName, profile) {
   const base = String(fileName || 'manifest').replace(/\.xlsx?$/i, '');
-  return `${base}.xls`;
+  return `${base}${profileOf(profile).fileSuffix}.xls`;
 }
 
 /**
- * Манифест системы → файл .xls для Калининграда.
+ * Манифест системы → файл .xls для Калининграда (профиль по умолчанию)
+ * или транзитный манифест БСК (`profile: 'transit'`).
  *
  * @param {import('exceljs').Workbook} workbook
  * @param {{date: string, billDates: Object<string, string>}} options date — дата
@@ -528,7 +597,8 @@ export function outputFileName(fileName) {
  * @returns {{ok: true, bytes: Uint8Array, vessel: string, voyage: string, summary: object, warnings: string[]}
  *   | {ok: false, error: string}}
  */
-export function convertForKaliningrad(workbook, { date, billDates = {} } = {}) {
+export function convertForKaliningrad(workbook, { date, billDates = {}, profile: profileName } = {}) {
+  const profile = profileOf(profileName);
   const parsedDate = parseIsoDate(date);
   if (!parsedDate) return { ok: false, error: 'Укажите дату судозахода.' };
 
@@ -550,7 +620,7 @@ export function convertForKaliningrad(workbook, { date, billDates = {} } = {}) {
   }
 
   const dateSerial = excelDate(parsedDate.year, parsedDate.month, parsedDate.day);
-  const rows = manifest.rows.map((entry, i) => outputRow(entry, i, billSerials.get(portKey(entry.pol))));
+  const rows = manifest.rows.map((entry, i) => outputRow(entry, i, billSerials.get(portKey(entry.pol)), profile));
   const summary = summarize(rows);
 
   const warnings = [];
@@ -575,7 +645,9 @@ export function convertForKaliningrad(workbook, { date, billDates = {} } = {}) {
     warnings.push(`В ${noCountry} ${noCountry === 1 ? 'строке' : 'строках'} не удалось определить страну отправления — ячейки пустые и залиты жёлтым.`);
   }
 
-  const sheet = buildSheet({ vessel: manifest.vessel, voyage: manifest.voyage, rows, summary, dateSerial });
+  const sheet = buildSheet({
+    vessel: manifest.vessel, voyage: manifest.voyage, rows, summary, dateSerial, profile: profileName,
+  });
   const bytes = writeXls({ defaultFont: { name: 'Arial', size: 8 }, sheets: [sheet] });
   return { ok: true, bytes, vessel: manifest.vessel, voyage: manifest.voyage, summary, warnings };
 }

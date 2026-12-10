@@ -293,6 +293,15 @@ test('манифест для Калининграда: пример маниф�
   assert.deepEqual([...result.bytes.subarray(0, 4)], [0xd0, 0xcf, 0x11, 0xe0]);
 });
 
+test('BSC транзит: тот же пример манифеста импорта переходит в .xls', async () => {
+  const workbook = await fresh('manifest-import.xlsx');
+  const billDates = Object.fromEntries(readManifest(workbook).ports.map(({ port }) => [port, '2026-10-25']));
+  const result = convertForKaliningrad(workbook, { date: '2026-11-02', billDates, profile: 'transit' });
+  assert.equal(result.ok, true, result.error);
+  assert.equal(result.summary.rows, countDataRows(await sample('manifest-import.xlsx')));
+  assert.ok(!result.warnings.some((w) => w.includes('ТН ВЭД')));
+});
+
 /* ——— Маршруты ——— */
 
 let s;

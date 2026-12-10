@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>BSC транзит</title>
+  <link rel="stylesheet" href="../assets/fonts.css?v=202609121900" />
+  <link rel="stylesheet" href="../assets/style.css?v=202610181200" />
+</head>
+<body class="app" data-profile="transit">
+  <aside class="app__side" id="app-side"></aside>
+
+  <main class="app__main">
+    <h1 class="page__title">BSC транзит</h1>
+    <p class="page__subtitle">
+      Загрузите манифест из системы (.xlsx) — получите манифест по форме БСК на
+      транзитный груз в старом формате Excel (.xls): шапка ООО «МЕТРОНОМ ШИППИНГ»,
+      таблица контейнеров и итоги по 20/40/45 футам.
+      Файл обрабатывается в браузере и никуда не отправляется.
+    </p>
+
+    <ol class="steps" id="steps">
+      <li>Манифест</li>
+      <li>Даты</li>
+      <li>Результат</li>
+    </ol>
+
+    <ul id="file-list" class="file-list" aria-label="Выбранный файл"></ul>
+
+    <div id="dropzone" class="dropzone">
+      <p class="dropzone__text">Перетащите файл сюда или</p>
+      <button type="button" id="pick-file-btn" class="btn btn--secondary">Выбрать файл</button>
+      <p class="dropzone__hint">.xlsx, один файл: манифест из системы (лист «Manifest»)</p>
+      <input type="file" id="file-input" accept=".xlsx" hidden />
+    </div>
+
+    <section class="options" aria-labelledby="voyage-data-title">
+      <h2 id="voyage-data-title">Данные рейса</h2>
+      <div class="field-grid">
+        <label class="field">
+          <span>Дата судозахода</span>
+          <input type="date" id="date-input" required />
+        </label>
+      </div>
+      <p class="hint">
+        Дата ставится в шапку (строка «Рейс судна, дата судозахода») — в манифесте
+        её нет. Судно и рейс берутся из шапки манифеста.
+      </p>
+    </section>
+
+    <section class="options" id="bill-dates-section" aria-labelledby="bill-dates-title" hidden>
+      <h2 id="bill-dates-title">Даты коносаментов</h2>
+      <p class="hint">
+        Своя дата для каждого порта отправления — она идёт в колонку «Дата
+        коносамента» строк этого порта. Введённые даты запоминаются для этого рейса.
+      </p>
+      <div class="field-grid" id="bill-dates-grid"></div>
+    </section>
+
+    <div class="action-bar" id="action-bar">
+      <p class="action-bar__info" id="action-info">Файл не выбран</p>
+      <span class="action-bar__hint" id="action-hint">Добавьте манифест</span>
+      <button type="button" id="convert-btn" class="btn" disabled>Сконвертировать</button>
+    </div>
+
+    <div id="error-box" class="error-message" role="alert" hidden></div>
+
+    <section id="summary-box" class="result" aria-label="Результат конвертации" hidden>
+      <div class="result__head">
+        <div class="result__stats" id="result-stats"></div>
+        <div class="result__actions">
+          <button type="button" id="download-btn" class="btn">Скачать .xls</button>
+        </div>
+      </div>
+      <p class="hint" id="result-line"></p>
+      <div id="warnings-box" class="warning-message" hidden></div>
+    </section>
+  </main>
+
+  <script src="../tools.js?v=202612102100"></script>
+  <script src="../assets/shell.js?v=202610181200"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
+  <script type="module" src="../kgd-convert/app.js?v=202612102100"></script>
+</body>
+</html>

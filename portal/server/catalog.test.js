@@ -8,14 +8,14 @@ const repoRoot = fileURLToPath(new URL('../../', import.meta.url));
 const catalog = loadCatalog(repoRoot);
 
 const ALL_KEYS = [
-  'arm-upload', 'bl-registry', 'bl-split', 'dashboard', 'dashboard-departure',
+  'arm-upload', 'bl-registry', 'bl-split', 'bsc-transit', 'dashboard', 'dashboard-departure',
   'dg-check', 'grand-total', 'grand-total-import', 'kgd-convert', 'merge', 'order-check',
   'pol-correct', 'source-audit', 'source-check', 'template-check', 'version-compare',
 ];
 
-test('loadCatalog: 17 записей, 16 уникальных ключей', () => {
-  assert.equal(catalog.tools.length, 17);
-  assert.equal(catalog.keys.length, 16);
+test('loadCatalog: 18 записей, 17 уникальных ключей', () => {
+  assert.equal(catalog.tools.length, 18);
+  assert.equal(catalog.keys.length, 17);
   assert.deepEqual([...catalog.keys].sort(), ALL_KEYS);
 });
 
@@ -58,7 +58,7 @@ test('allowedKeys: администратору все ключи каталог
   const admin = { isAdmin: true };
   const allowed = allowedKeys(admin, [], catalog);
   assert.ok(allowed instanceof Set);
-  assert.equal(allowed.size, 16);
+  assert.equal(allowed.size, 17);
   assert.deepEqual([...allowed].sort(), ALL_KEYS);
 });
 
@@ -86,12 +86,13 @@ test('renderToolsJs: только разрешённые записи, без п
   assert.equal(window.TOOLS[0].num, 2);
 });
 
-test('deps: grand-total-import тянет скрипт из grand-total, больше ни у кого зависимостей нет', () => {
+test('deps: grand-total-import тянет скрипт из grand-total, bsc-transit — из kgd-convert, больше ни у кого зависимостей нет', () => {
   assert.deepEqual([...catalog.deps.get('grand-total-import')], ['grand-total']);
+  assert.deepEqual([...catalog.deps.get('bsc-transit')], ['kgd-convert']);
   for (const key of catalog.keys) {
     assert.ok(catalog.deps.has(key), key);
     assert.ok(!catalog.deps.get(key).has(key), `${key} не зависит от себя`);
-    if (key !== 'grand-total-import') assert.equal(catalog.deps.get(key).size, 0, key);
+    if (key !== 'grand-total-import' && key !== 'bsc-transit') assert.equal(catalog.deps.get(key).size, 0, key);
   }
 });
 

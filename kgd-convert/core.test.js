@@ -14,6 +14,7 @@ import {
   outputFileName,
   departurePorts,
   portKey,
+  portWithoutCountry,
   OUTPUT_HEADERS,
 } from './core.js';
 import { readXls } from '../lib/xls-read.test.js';
@@ -368,4 +369,64 @@ test('ошибки: нет даты, неверная дата, не тот фа
   assert.match(readManifest(noColumns).error, /«Пломбы»/);
 
   assert.match(convertForKaliningrad(manifest([]), { date: '2026-12-12' }).error, /ни одной строки/);
+});
+
+/* ——— «BSC транзит» (профиль transit) — по образцу пользователя TENDA CY003W ——— */
+
+function convertTransit(rows = ROWS, options = {}) {
+  const result = convertForKaliningrad(manifest(rows, options), {
+    date: '2026-12-28', billDates: billDatesFor(rows), profile: 'transit',
+  });
+  assert.equal(result.ok, true, result.error);
+  return { result, sheet: readXls(result.bytes).sheets[0] };
+}
+
+test('portWithoutCountry: страна после запятой отрезается, только если это страна', () => {
+  assert.equal(portWithoutCountry('QINGDAO, CHINA'), 'QINGDAO');
+  assert.equal(portWithoutCountry('NANSHA,CHINA (CNNSA)'), 'NANSHA (CNNSA)');
+  assert.equal(portWithoutCountry('QINGDAO,SHANDONG'), 'QINGDAO,SHANDONG');
+  assert.equal(portWithoutCountry('Port Klang (MYPKG)'), 'Port Klang (MYPKG)');
+  assert.equal(portWithoutCountry('BUSAN'), 'BUSAN');
+});
+
+test('транзит: шапка МЕТРОНОМ ШИППИНГ, линия OVP, данные сразу с 14-й строки', () => {
+  const { sheet } = convertTransit();
+  assert.equal(value(sheet, 'C1'), 'ООО "МЕТРОНОМ ШИППИНГ"');
+  assert.equal(value(sheet, 'C2'), 'ОГРН 1257800092494');
+  assert.equal(value(sheet, 'C3'), 'ИНН 7838133940, КПП 783801001');
+  assert.equal(value(sheet, 'D7'), 'OVP');
+  assert.equal(value(sheet, 'D8'), 'ООО "МЕТРОНОМ ШИППИНГ"');
+  assert.equal(value(sheet, 'D9'), 'FULLONG');
+  assert.equal(value(sheet, 'E10'), 46384);
+  assert.equal(value(sheet, 'A13'), OUTPUT_HEADERS[0]);
+  assert.equal(value(sheet, 'A14'), 1);
+  assert.equal(value(sheet, 'C14'), 'AMFU8647316');
+  assert.equal(sheet.rowHeights.get(14), 315);
+  assert.equal(value(sheet, 'C17'), 'TGHU1234567'); // 4 строки — 14…17
+  assert.equal(value(sheet, 'A20'), 'Всего: 4; 20-ти футовых - 1; 40-ка футовых -3; 45-ти футовых - 0');
+});
+
+test('транзит: HS code не заполняется и не красится, порт — без страны', () => {
+  const { result, sheet } = convertTransit([
+    row({ pol: 'QINGDAO, CHINA' }),
+    row({ num: 2, container: 'BMOU4247032', pol: 'QINGDAO, CHINA', cargoRu: 'мебель' }),
+  ]);
+  for (const r of [14, 15]) {
+    assert.equal(value(sheet, `U${r}`), null);
+    assert.equal(sheet.cells.get(`U${r}`).style.fill, null);
+    assert.equal(value(sheet, `O${r}`), 'QINGDAO');
+    assert.equal(value(sheet, `P${r}`), 'CHINA');
+  }
+  assert.ok(!result.warnings.some((w) => w.includes('ТН ВЭД')));
+});
+
+test('транзит: без логотипа и автофильтра; имя файла с _BSC_TRANSIT', () => {
+  const { result } = convertTransit();
+  const { raw } = readXls(result.bytes);
+  assert.equal(raw.some((r) => r.type === 0x00eb || r.type === 0x005d || r.type === 0x0018), false);
+  assert.equal(
+    outputFileName('man_import OVP_TENDA CY003W_NICT-RUPLP.xlsx', 'transit'),
+    'man_import OVP_TENDA CY003W_NICT-RUPLP_BSC_TRANSIT.xls',
+  );
+  assert.throws(() => outputFileName('a.xlsx', 'nope'), /Неизвестный профиль/);
 });

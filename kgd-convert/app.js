@@ -1,4 +1,4 @@
-// Страница «Манифест для Калининграда»: один манифест системы → файл .xls.
+// Страница «BSC выгрузка» (манифест для Калининграда): один манифест системы → файл .xls.
 // Вся логика — в core.js (convertForKaliningrad), запись .xls — lib/xls-writer.js;
 // панель, шаги и полоса действия — общий каркас assets/shell.js. Строка файла,
 // плитки и зона — по образцу merge/app.js.
@@ -9,8 +9,12 @@
 // Дата судозахода — одна (шапка), даты коносаментов — по порту отправления
 // (колонка V). Даты коносаментов запоминаются по паре «судно|рейс», как в
 // «Файлах для АРМ»: в другой рейс чужие даты не подставляются.
+//
+// Этот же файл грузит страница «BSC транзит» (bsc-transit/index.html,
+// <body data-profile="transit">): отличается только профиль выгрузки (PROFILES
+// в core.js) и ключи памяти полей — второй копии кода нет.
 
-import { convertForKaliningrad, outputFileName, readManifest, portLabel } from './core.js?v=202612101900';
+import { convertForKaliningrad, outputFileName, readManifest, portLabel } from './core.js?v=202612102100';
 import { countDataRows, readVoyageHeader } from '../lib/manifest-format.js?v=202609121930';
 
 const Shell = window.Shell;
@@ -30,7 +34,9 @@ const warningsBox = document.getElementById('warnings-box');
 const billDatesSection = document.getElementById('bill-dates-section');
 const billDatesGrid = document.getElementById('bill-dates-grid');
 
-const BILL_MEMORY_KEY = 'manifest-tools:kgd-convert:bill-dates';
+const PROFILE = document.body.dataset.profile || 'kaliningrad';
+const MEMORY_NAME = PROFILE === 'transit' ? 'bsc-transit' : 'kgd-convert';
+const BILL_MEMORY_KEY = `manifest-tools:${MEMORY_NAME}:bill-dates`;
 const BILL_MEMORY_LIMIT = 30; // рейсов
 
 function voyageKey(entry) {
@@ -62,7 +68,7 @@ function saveBillDates(entry, dates) {
 }
 
 // Последняя введённая дата подставляется при открытии страницы.
-Shell.remember('kgd-convert', [dateInput]);
+Shell.remember(MEMORY_NAME, [dateInput]);
 
 /** entry: {file, status: 'probing'|'ready'|'error', rows, vessel, voyage, ports, error} */
 const state = { entry: null, result: null };
@@ -339,12 +345,12 @@ convertBtn.addEventListener('click', async () => {
     const workbook = await loadWorkbook(entry.file);
     if (version !== setVersion) return; // пока читали, файл или дату поменяли
 
-    const result = convertForKaliningrad(workbook, { date, billDates });
+    const result = convertForKaliningrad(workbook, { date, billDates, profile: PROFILE });
     if (!result.ok) {
       showError(result.error);
       return;
     }
-    state.result = { bytes: result.bytes, fileName: outputFileName(entry.file.name) };
+    state.result = { bytes: result.bytes, fileName: outputFileName(entry.file.name, PROFILE) };
     renderSummary(result, date);
     Shell.setResultShown(true);
   } catch (err) {
