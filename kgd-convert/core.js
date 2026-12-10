@@ -16,6 +16,7 @@ import {
   readVoyageHeader,
 } from '../lib/manifest-format.js?v=202609121930';
 import { writeXls, excelDate } from '../lib/xls-writer.js?v=202612091200';
+import { COUNTRY_BY_CODE, COUNTRY_ALIASES } from './countries.js?v=202612101500';
 
 export const OUTPUT_SHEET_NAME = 'TDSheet';
 
@@ -49,17 +50,6 @@ const INPUT_COLUMNS = {
   packType: 'Тип мест',
   shipper: 'Отправитель',
   consignee: 'Получатель',
-};
-
-// Страна по первым двум буквам кода порта (UN/LOCODE) — когда в названии порта
-// страны нет («Port Klang (MYPKG)»). В образце страна стоит в названии:
-// «NANSHA,CHINA (CNNSA)» → CHINA.
-const COUNTRY_BY_CODE = {
-  AE: 'UNITED ARAB EMIRATES', BD: 'BANGLADESH', BE: 'BELGIUM', BR: 'BRAZIL', CN: 'CHINA', DE: 'GERMANY',
-  EG: 'EGYPT', ES: 'SPAIN', FI: 'FINLAND', FR: 'FRANCE', GB: 'UNITED KINGDOM', HK: 'HONG KONG', ID: 'INDONESIA',
-  IN: 'INDIA', IR: 'IRAN', IT: 'ITALY', JP: 'JAPAN', KR: 'KOREA', LK: 'SRI LANKA', MA: 'MOROCCO', MY: 'MALAYSIA',
-  NL: 'NETHERLANDS', OM: 'OMAN', PK: 'PAKISTAN', PL: 'POLAND', RU: 'RUSSIA', SA: 'SAUDI ARABIA', SG: 'SINGAPORE',
-  TH: 'THAILAND', TR: 'TURKEY', TW: 'TAIWAN', US: 'USA', VN: 'VIETNAM',
 };
 
 const SIZES = [20, 40, 45];
@@ -189,16 +179,33 @@ export function splitContainerType(value) {
   return { size: Number(match[1]), kind: match[2].toUpperCase() };
 }
 
-/** «NANSHA,CHINA (CNNSA)» → CHINA; без страны в названии — по коду порта в скобках. */
+// Название страны без пробелов и знаков — для сравнения текста после запятой
+// со справочником («Turkey» ≡ TURKEY, «Hong Kong» ≡ HONG KONG).
+const compactName = (value) => value.toUpperCase().replace(/[^A-Z]/g, '');
+const COUNTRY_BY_NAME = new Map([
+  ...Object.values(COUNTRY_BY_CODE).map((name) => [compactName(name), name]),
+  ...Object.entries(COUNTRY_ALIASES),
+]);
+
+/**
+ * Страна отправления по порту. Сначала — по коду порта UN/LOCODE (первые две
+ * буквы — код страны ISO 3166) в скобках в конце: «Port Klang (MYPKG)» → MALAYSIA.
+ * Голый код без скобок не принимается: «GENOA» иначе стал бы Грузией (GE).
+ * Кода нет или он неизвестен — текст после последней запятой, но только если это
+ * страна из справочника («NANSHA,CHINA» → CHINA; «QINGDAO,SHANDONG» — провинция,
+ * не страна → пусто).
+ */
 export function countryOfPort(value) {
   const raw = text(value).trim();
-  const code = raw.match(/\(([A-Za-z]{2})[A-Za-z0-9]{3}\)\s*$/);
+  const code = raw.match(/\(\s*([A-Za-z]{2})[A-Za-z0-9]{3}\s*\)\s*$/);
+  if (code) {
+    const country = COUNTRY_BY_CODE[code[1].toUpperCase()];
+    if (country) return country;
+  }
   const name = raw.replace(/\([^)]*\)\s*$/, '').trim();
   if (name.includes(',')) {
-    const country = name.slice(name.lastIndexOf(',') + 1).trim();
-    if (country) return country.toUpperCase();
+    return COUNTRY_BY_NAME.get(compactName(name.slice(name.lastIndexOf(',') + 1))) || '';
   }
-  if (code) return COUNTRY_BY_CODE[code[1].toUpperCase()] || '';
   return '';
 }
 

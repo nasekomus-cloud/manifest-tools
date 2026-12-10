@@ -92,12 +92,27 @@ test('splitContainerType: размер числом и тип буквами', (
   assert.deepEqual(splitContainerType('FLAT'), { size: null, kind: 'FLAT' });
 });
 
-test('countryOfPort: страна из названия порта, иначе по коду в скобках', () => {
+test('countryOfPort: по коду порта в скобках (полный ISO 3166), иначе страна после запятой', () => {
   assert.equal(countryOfPort('NANSHA,CHINA (CNNSA)'), 'CHINA');
   assert.equal(countryOfPort('ISTANBUL, Turkey (TRIST)'), 'TURKEY');
   assert.equal(countryOfPort('Port Klang (MYPKG)'), 'MALAYSIA');
   assert.equal(countryOfPort('El Dekheila(EGEDK)'), 'EGYPT');
+  assert.equal(countryOfPort('Busan ( KRPUS )'), 'SOUTH KOREA');
+  assert.equal(countryOfPort('Haiphong (VNHPH)'), 'VIETNAM');
+  assert.equal(countryOfPort('Mersin (TRMER)'), 'TURKEY');
+  assert.equal(countryOfPort('Durban (ZADUR)'), 'SOUTH AFRICA');
+  // код важнее текста после запятой: там бывает провинция
+  assert.equal(countryOfPort('QINGDAO,SHANDONG (CNTAO)'), 'CHINA');
+  // без кода — только если после запятой страна из справочника
+  assert.equal(countryOfPort('NANSHA,CHINA'), 'CHINA');
+  assert.equal(countryOfPort('Kaohsiung, Taiwan'), 'TAIWAN');
+  assert.equal(countryOfPort('Busan, Korea'), 'SOUTH KOREA');
+  assert.equal(countryOfPort('Mersin, Türkiye'.normalize('NFD').replace(/[\u0300-\u036f]/g, '')), 'TURKEY');
+  assert.equal(countryOfPort('QINGDAO,SHANDONG'), '');
   assert.equal(countryOfPort('Port Klang'), '');
+  assert.equal(countryOfPort('GENOA'), '');
+  // неизвестный код — пробуем название
+  assert.equal(countryOfPort('Somewhere, India (XXABC)'), 'INDIA');
   assert.equal(countryOfPort('Somewhere (XXABC)'), '');
 });
 
